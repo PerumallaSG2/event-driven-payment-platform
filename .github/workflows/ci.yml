@@ -21,7 +21,7 @@ jobs:
           java-version: '21'
           cache: maven
 
-      # All four modules; needs Docker (Testcontainers, docker pause, the e2e process kills)
+      # All five modules; needs Docker (Testcontainers, docker pause, the e2e process kills)
       - name: Run tests
         run: ./mvnw -B -ntp test
 
@@ -31,8 +31,8 @@ jobs:
         if: always()
         run: |
           reports=$(ls services/*/target/surefire-reports/TEST-*.xml 2>/dev/null | wc -l)
-          if [ "$reports" -lt 4 ]; then
-            echo "Expected surefire reports from all four modules, found $reports files."
+          if [ "$reports" -lt 5 ]; then
+            echo "Expected surefire reports from all five modules, found $reports files."
             exit 1
           fi
           if grep -H -o 'skipped="[1-9][0-9]*"' services/*/target/surefire-reports/TEST-*.xml; then
