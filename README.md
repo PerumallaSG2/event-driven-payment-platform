@@ -5,13 +5,12 @@
 Three Spring Boot services take card payments to merchants and move the money between ledger accounts
 **effectively once**, even though Kafka only promises at-least-once delivery. They do it with a double-entry
 ledger, a transactional outbox/inbox, an orchestrated saga with compensation, and a fail-closed check against a
-real, separate [fraud-detection](https://github.com/PerumallaSG2/fraud-detection) service. **155 tests**
+real, separate [fraud-detection](https://github.com/PerumallaSG2/fraud-detection) service. **242 tests**
 back this up, including 15 fault-injection scenarios that kill real processes and pause Kafka. Every scenario
 ends with a clean reconciliation.
 
 A fourth service, **loan-service**, is built on top of them: it manages instalment loans and collects the repayments
-through the same payment flow, as an ordinary client of payment-api. It brings its own tests, which are not part of
-the 155.
+through the same payment flow, as an ordinary client of payment-api.
 
 **At a glance**
 
@@ -107,10 +106,6 @@ lender's, so it gets the same hold, fraud check and capture. The loan is credite
 | **Collected once** | The loan payment's id is the `Idempotency-Key`, and the request body is stored, so retries after a crash or a timeout find the same payment. They stop after 20 h, before payment-api forgets the key. |
 | **Payoff quote** | A fixed amount, good through a date. Paying exactly that closes the loan. |
 
-The module has 87 test cases of its own. 43 are plain Java (the money rules, the payment-api client, the settings
-checks), and 44 are written to run the service on Testcontainers with a stub for payment-api. They are not in the table
-below, and the fault-injection suite doesn't include loan-service.
-
 ## Results
 
 ### Tests (`./mvnw test`, all on Testcontainers, no mocks of Postgres or Kafka)
@@ -120,8 +115,9 @@ below, and the fault-injection suite doesn't include loan-service.
 | ledger-service | 50 | postings, deferred zero-sum constraint, concurrent debits, holds, Kafka commands, reconciliation |
 | payment-api | 44 | idempotency (replay / 422 / 409), outbox, payment events, review, reconciliation endpoint |
 | payment-processor | 46 | saga and compensation, stuck-saga sweep, fraud client (retries, timeouts, malformed answers) |
-| e2e-tests | 15 | fault injection: the 3 services as real processes on one Postgres and one Kafka |
-| **Total** | **155** | 0 skipped. CI fails if any test is skipped. |
+| loan-service | 87 | schedule, interest, late fees, payoff quotes, idempotency, retries, settlement from events (payment-api is a stub) |
+| e2e-tests | 15 | fault injection: the 3 payment services as real processes on one Postgres and one Kafka |
+| **Total** | **242** | 0 skipped. CI fails if any test is skipped. |
 
 ### Fault injection (`services/e2e-tests`)
 
@@ -167,7 +163,7 @@ You need Java 21 and Docker. The host ports don't clash with fraud-detection, so
 | Apps | 8081 (api), 8082 (processor), 8083 (ledger), 8084 (loans), kafka-ui 8085 | 8080 |
 
 ```bash
-./mvnw test                                                   # everything (needs Docker); the first four modules took ~4 min
+./mvnw test                                                   # everything, about 4 min (needs Docker)
 
 docker compose -f infra/docker-compose.yml up -d --wait       # Postgres + Kafka (+ kafka-ui)
 ./mvnw -pl services/ledger-service spring-boot:run            # in three terminals
