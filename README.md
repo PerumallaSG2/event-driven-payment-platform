@@ -9,6 +9,10 @@ real, separate [fraud-detection](https://github.com/PerumallaSG2/fraud-detection
 back this up, including 15 fault-injection scenarios that kill real processes and pause Kafka. Every scenario
 ends with a clean reconciliation.
 
+A fourth service, **loan-service**, is built on top of them: it manages instalment loans and collects the repayments
+through the same payment flow, as an ordinary client of payment-api. It brings its own tests, which are not part of
+the 155.
+
 **At a glance**
 
 - **Stack:** Java 21, Spring Boot 4, Kafka 3.9 (KRaft), PostgreSQL 16, Flyway, Testcontainers 2, GitHub Actions
@@ -18,17 +22,21 @@ ends with a clean reconciliation.
   topic, a paused broker, and a fraud API that is down or hangs
 - **Checked independently:** a reconciliation job compares each service's view of every payment
 - **Run against the real fraud app:** see the [manual end-to-end run](docs/manual-run.md)
+- **Loan repayments on top:** amortization schedule, daily interest, late fees and payoff quotes, with a loan credited
+  only when its payment has really moved the money ([how it works](docs/loan-service.md))
 
 ## Architecture
 
 ```mermaid
 flowchart TD
     client([Client]) -->|"POST /payments<br/>Idempotency-Key"| api
+    client -->|"POST /loans/{id}/payments<br/>Idempotency-Key"| loans
 
     subgraph platform[" "]
         api["payment-api :8081<br/>idempotency, payment status"]
         proc["payment-processor :8082<br/>saga orchestrator"]
         ledger["ledger-service :8083<br/>double-entry ledger, holds,<br/>reconciliation"]
+        loans["loan-service :8084<br/>loans, schedule, interest,<br/>payoff quotes"]
     end
 
     api -- "payment.initiated<br/>payment.reviews" --> proc
@@ -36,16 +44,20 @@ flowchart TD
     ledger -- "ledger.events<br/>FundsHeld / HoldCaptured / ..." --> proc
     proc -- "payment.events<br/>FraudChecked / PaymentCompleted / PaymentFailed" --> api
     proc -. "HTTP, fail-closed" .-> fraud["fraud-detection :8080<br/>(separate project)"]
+    proc -- "payment.events" --> loans
+    loans -. "HTTP: POST /payments" .-> api
     ledger -. "HTTP: reconciliation" .-> api
     ledger -. "HTTP: stuck sagas" .-> proc
 
     api --- db1[("Postgres<br/>payments")]
     proc --- db2[("Postgres<br/>processor")]
     ledger --- db3[("Postgres<br/>ledger")]
+    loans --- db4[("Postgres<br/>loans")]
 ```
 
 Arrows labeled with topic names are Kafka, written through each service's outbox. Each service owns its own database, and no
-service reads another's tables. Failed records go to `<topic>.DLT`.
+service reads another's tables. Failed records go to `<topic>.DLT` (loan-service, the second reader of `payment.events`,
+has its own: `payment.events.loan-service.DLT`).
 
 **The saga** (payment-processor):
 
@@ -78,6 +90,26 @@ stateDiagram-v2
 | **Orchestrated saga** | payment-processor drives each payment through hold → fraud check → capture or release. A sweep re-sends commands that got no answer for 30 s and releases holds still missing after 5 min. A requested capture is never compensated, only re-sent. |
 | **Fail-closed fraud check** | APPROVE captures, BLOCK releases, and REVIEW keeps the hold until `POST /payments/{id}/review`. If the fraud API is down, slow or returns something malformed, the hold is released and the payment fails with `FRAUD_UNAVAILABLE`. A timed-out POST is never re-sent. |
 | **Reconciliation** | Every 15 min, or on `POST /reconciliation/runs`, ledger-service checks its own tables (zero-sum entries, balance = sum of postings, HOLDS = open holds). It then compares every final payment in payment-api with the ledger and asks payment-processor for stuck sagas. It reports and never fixes. |
+
+## Loan repayments
+
+loan-service never touches the ledger. A repayment is a payment like any other, from the borrower's account to the
+lender's, so it gets the same hold, fraud check and capture. The loan is credited when that payment COMPLETES.
+[docs/loan-service.md](docs/loan-service.md) has the rules, a worked example and the failure cases.
+
+| Rule | How |
+|---|---|
+| **Interest** | Simple daily interest, actual/365, on the outstanding principal. The schedule uses the same day count, so paying every instalment on its due date ends at exactly 0.00. |
+| **Waterfall** | Late fees, then accrued interest, then principal. The three parts are stored with the payment, and a DB constraint makes them add up to it. |
+| **Late fee** | 5 % of the overdue part, after 10 days of grace, once per instalment (it is the table's primary key). An unpaid fee never causes another fee. |
+| **One payment in flight per loan** | A partial unique index. The balance a payment was checked against is then still the balance when it settles, however long a review takes. |
+| **Credited on the day it was made** | A payment made before a due date or a quote's expiry counts for that day, even if it settles the next one. |
+| **Collected once** | The loan payment's id is the `Idempotency-Key`, and the request body is stored, so retries after a crash or a timeout find the same payment. They stop after 20 h, before payment-api forgets the key. |
+| **Payoff quote** | A fixed amount, good through a date. Paying exactly that closes the loan. |
+
+The module has 87 test cases of its own. 43 are plain Java (the money rules, the payment-api client, the settings
+checks), and 44 are written to run the service on Testcontainers with a stub for payment-api. They are not in the table
+below, and the fault-injection suite doesn't include loan-service.
 
 ## Results
 
@@ -132,16 +164,20 @@ You need Java 21 and Docker. The host ports don't clash with fraud-detection, so
 |---|---|---|
 | Postgres | 5434 | 5433 |
 | Kafka | 9095 | 9094 |
-| Apps | 8081 (api), 8082 (processor), 8083 (ledger), kafka-ui 8085 | 8080 |
+| Apps | 8081 (api), 8082 (processor), 8083 (ledger), 8084 (loans), kafka-ui 8085 | 8080 |
 
 ```bash
-./mvnw test                                                   # everything, about 4 min (needs Docker)
+./mvnw test                                                   # everything (needs Docker); the first four modules took ~4 min
 
 docker compose -f infra/docker-compose.yml up -d --wait       # Postgres + Kafka (+ kafka-ui)
 ./mvnw -pl services/ledger-service spring-boot:run            # in three terminals
 ./mvnw -pl services/payment-api spring-boot:run
 ./mvnw -pl services/payment-processor spring-boot:run
+./mvnw -pl services/loan-service spring-boot:run              # optional, in a fourth
 ```
+
+The `loans` database is created together with an empty Postgres volume. If you ran the platform before loan-service
+existed, create it once: `docker exec payment-postgres createdb -U app loans`.
 
 **Without the fraud app**, the platform runs, but every payment ends `FAILED (FRAUD_UNAVAILABLE)` with the hold
 released. That's the fail-closed policy working, not a bug.
@@ -173,6 +209,25 @@ curl -s -X POST localhost:8083/reconciliation/runs            # CLEAN / MISMATCH
 docker compose -f infra/docker-compose.yml down               # add -v to wipe the data
 ```
 
+Before `down`, you can also try a loan, repaid from the same `$PAYER` account. It needs loan-service running, and a
+first due date within two months from today:
+
+```bash
+LENDER=$(curl -s -X POST localhost:8083/accounts -H 'Content-Type: application/json' \
+  -d '{"name":"lender","kind":"MERCHANT","currency":"USD"}' | jq -r .id)
+LOAN=$(curl -s -X POST localhost:8084/loans -H 'Content-Type: application/json' \
+  -d "{\"borrowerAccountId\":\"$PAYER\",\"servicingAccountId\":\"$LENDER\",\"currency\":\"USD\",\"principal\":600.00,
+       \"annualRatePercent\":9,\"termMonths\":12,\"firstDueDate\":\"<yyyy-mm-dd>\"}" | jq -r .loanId)
+curl -s localhost:8084/loans/$LOAN/schedule
+curl -s -X POST localhost:8084/loans/$LOAN/payments -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $(uuidgen)" -d '{"amount":50.00}'
+curl -s localhost:8084/loans/$LOAN/payments                   # PENDING, SUBMITTED, then COMPLETED with its allocation
+curl -s localhost:8084/loans/$LOAN                            # what is owed today
+
+# Once the payment is COMPLETED (or FAILED); until then the answer is 409
+curl -s -X POST localhost:8084/loans/$LOAN/payoff-quotes -H 'Content-Type: application/json' -d '{"goodThrough":"<yyyy-mm-dd>"}'
+```
+
 ## Design trade-offs and known limits
 
 - **Orchestration over choreography.** One service owns each payment's state, which makes stuck payments
@@ -183,6 +238,14 @@ docker compose -f infra/docker-compose.yml down               # add -v to wipe t
   tables and idempotent ledger commands. Events can be delayed by up to a relay or sweep interval.
 - **Reconciliation detects, it doesn't repair.** Fixing money automatically is a decision for a person.
 - **Funds stay held during review**, for up to 24 h, then the payment fails with `REVIEW_TIMEOUT`.
+- **One loan payment at a time.** While a repayment is in review, for up to 24 h, the borrower can't start another or
+  get a payoff quote. The alternative is a balance that nobody can state.
+- **A loan payment can end UNKNOWN.** If payment-api may have it but hasn't confirmed it within 20 h, loan-service stops
+  asking and the loan waits for a person. Re-sending after payment-api forgot the key could take the money twice.
+- **A payoff quote includes interest up to its good-through date**, even if it is paid earlier. A quote for today is
+  the cheapest one.
+- **Reconciliation covers payments, not loans.** It doesn't yet compare loan-service's completed payments with
+  payment-api's.
 - **Scope:** one currency per payment (no FX), no refunds or partial captures, no authentication or TLS, one
   Kafka broker and one Postgres in dev, and no metrics endpoint (actuator was left out to keep dependencies small).
 
@@ -192,6 +255,7 @@ docker compose -f infra/docker-compose.yml down               # add -v to wipe t
 - Metrics and tracing (Micrometer, OpenTelemetry) across the saga
 - Authentication between client, services and fraud API
 - A multi-broker Kafka setup with tuned partitioning per payment id
+- loan-service in the reconciliation and in the fault-injection suite
 - An idempotency key on the fraud API, so timed-out checks can be retried safely
 
 ## Project layout
@@ -200,6 +264,7 @@ docker compose -f infra/docker-compose.yml down               # add -v to wipe t
 services/payment-api         client API, idempotency, payment status
 services/payment-processor   saga orchestrator, fraud client, stuck-saga sweep
 services/ledger-service      accounts, postings, holds, reconciliation
+services/loan-service        loans: schedule, interest, late fees, repayments, payoff quotes
 services/e2e-tests           fault-injection tests (real processes, real infra)
 infra/docker-compose.yml     Postgres 16, Kafka 3.9 (KRaft), kafka-ui
 ```
