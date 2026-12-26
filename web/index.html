@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Remainder: see your loan end sooner</title>
+    <meta name="description" content="Move a slider and see what paying a little extra does to a loan: interest saved, months gone, and every payment to the cent. A demo by Gopi Perumalla." />
+    <meta property="og:title" content="Remainder: see your loan end sooner" />
+    <meta property="og:description" content="An interactive loan payoff demo with real day-by-day interest math, backed by a Java and Kafka payment platform." />
+    <meta name="theme-color" content="#FAFAFA" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <script>
+      try {
+        const saved = localStorage.getItem('theme');
+        document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      } catch { document.documentElement.dataset.theme = 'light'; }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remainder: crash a service and watch the money</title>
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<meta name="description" content="Take a loan, make a payment and watch every message between five services. Then crash one of them and see that the money still moves only once.">
+<meta property="og:title" content="Repay a loan. Break a server. The money moves once.">
+<meta property="og:description" content="An interactive walk through an event-driven payment platform in Java, Spring Boot and Kafka.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400..700&family=Inter+Tight:wght@600;700&family=JetBrains+Mono:wght@500;600&display=swap">
+<style>
+/* The look of the main page (web/src/styles). Emerald means money and nothing else on this page. */
+:root {
+  color-scheme: light;
+  --paper: #f1f3f6; --sheet: #fafafa; --ink: #0f172a; --ink-2: #475569; --rule: #dfe3e9;
+  --note: #0f172a; --on-note: #f1f5f9; --on-note-2: #cbd5e1; --money: #10b981; --money-ink: #04231a;
+  --blue: #1d4ed8; --bad: #b42318; --bad-paper: #fdeceb; --ok: #047857;
+  --font: "DM Sans", system-ui, sans-serif; --heading: "Inter Tight", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1rem/1.55 var(--font); font-variant-numeric: tabular-nums lining-nums; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 clamp(16px, 3vw, 32px); }
+h1, h2, h3, p { margin: 0; }
+h1, h2 { font-family: var(--heading); font-weight: 650; letter-spacing: -.03em; text-wrap: balance; }
+h2 { font-size: clamp(1.7rem, 3vw, 2.3rem); line-height: 1.1; }
+h3 { font-size: 1.0625rem; font-weight: 650; }
+a { color: inherit; text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+button, input, select { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+
+/* top */
+.top { background: var(--note); color: var(--on-note); padding: 20px 0 108px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; font-size: .9375rem; }
+.bar nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.bar strong { font-weight: 650; }
+h1 { font-size: clamp(2.3rem, 5vw, 3.9rem); line-height: 1; margin-top: clamp(28px, 4vw, 48px); max-width: 26ch; }
+.lead { margin-top: 20px; max-width: 60ch; color: var(--on-note-2); font-size: 1.125rem; }
+
+/* the demo */
+.demo { border-radius: 20px; overflow: hidden; margin-top: -72px; display: grid; grid-template-columns: minmax(320px, 380px) minmax(0, 1fr); background: var(--sheet); border: 1px solid var(--rule); }
+.customer { padding: 28px; border-right: 1px solid var(--rule); }
+.behind { min-width: 0; display: flex; flex-direction: column; }
+.who { color: var(--ink-2); margin: 2px 0 20px; font-size: .9375rem; }
+label { display: block; font-weight: 600; font-size: .9375rem; }
+.field { margin-top: 16px; }
+.field input[type=text], .field select { width: 100%; margin-top: 6px; padding: 10px 12px; background: #fff; border: 1px solid #8592a6; border-radius: 9px; min-height: 44px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.btn { min-height: 44px; padding: 10px 16px; border: 1px solid var(--note); border-radius: 9px; background: #fff; font-weight: 600; cursor: pointer; }
+.btn.main { background: var(--note); color: var(--on-note); }
+.btn:hover:not(:disabled) { background: var(--paper); } .btn.main:hover:not(:disabled) { background: #334155; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.wide { width: 100%; margin-top: 16px; }
+.hint { font-size: .875rem; color: var(--ink-2); margin-top: 8px; }
+.error { color: var(--bad); font-size: .9375rem; margin-top: 8px; font-weight: 600; }
+.owed { font-family: var(--mono); font-weight: 600; font-size: 2.5rem; line-height: 1; letter-spacing: -.05em; }
+.facts { margin: 16px 0 0; padding: 0; }
+.facts div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--rule); }
+.facts dt { color: var(--ink-2); } .facts dd { margin: 0; text-align: right; font-weight: 600; }
+.late { background: var(--bad-paper); color: var(--bad); padding: 10px 12px; margin-top: 14px; font-size: .9375rem; }
+.paybox { margin-top: 22px; padding-top: 18px; border-top: 2px solid var(--ink); }
+.payrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 6px; }
+.payrow input { min-width: 0; padding: 10px 12px; border: 1px solid #8592a6; border-radius: 9px; background: #fff; min-height: 44px; }
+.quote { margin-top: 12px; padding: 12px; background: var(--paper); font-size: .9375rem; }
+.time { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.time .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.closed { margin-top: 16px; padding: 14px; background: #ecfdf5; color: var(--ok); font-weight: 600; }
+.history { margin: 22px 0 0; padding: 0; list-style: none; max-height: 250px; overflow-y: auto; }
+.history li { border-top: 1px solid var(--rule); padding: 10px 0; font-size: .9375rem; }
+.history .line { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
+.history .split { color: var(--ink-2); font-size: .875rem; }
+.state { font-weight: 600; } .state.COMPLETED { color: var(--ok); } .state.FAILED { color: var(--bad); } .state.PENDING, .state.SUBMITTED { color: var(--blue); }
+
+/* where the money is */
+.money { padding: 24px 28px 22px; background: #fff; border-bottom: 1px solid var(--rule); }
+.money-head { display: flex; flex-wrap: wrap; gap: 4px 20px; justify-content: space-between; align-items: baseline; }
+.trays { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; }
+.tray { border: 1px solid var(--rule); border-bottom: 5px solid var(--money); padding: 12px 14px 10px; min-width: 0; }
+.tray span { display: block; font-size: .875rem; color: var(--ink-2); }
+.tray b { font-family: var(--mono); font-size: clamp(.94rem, 2.2vw, 1.5rem); line-height: 1.3; font-weight: 600; letter-spacing: -.05em; }
+.tray.empty { border-bottom-color: var(--rule); }
+.chip { position: absolute; bottom: -12px; left: 0; background: var(--money); color: var(--money-ink); font-weight: 700; padding: 3px 10px; border-radius: 9px; white-space: nowrap; pointer-events: none; }
+.total { font-size: .9375rem; color: var(--ink-2); } .total b { color: var(--ok); }
+
+/* what goes wrong */
+.break { padding: 20px 28px; border-bottom: 1px solid var(--rule); }
+.break fieldset { border: 0; padding: 0; margin: 0; }
+.break legend { font-weight: 650; padding: 0; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.choices label { font-weight: 500; position: relative; }
+.choices input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.choices span { display: block; padding: 8px 12px; border: 1px solid #8592a6; border-radius: 9px; background: #fff; font-size: .9375rem; }
+.choices input:checked + span { background: var(--bad-paper); border-color: var(--bad); color: var(--bad); font-weight: 650; }
+.choices input[value=none]:checked + span { background: var(--note); border-color: var(--note); color: var(--on-note); }
+.choices input:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px; }
+.choices input:disabled + span { opacity: .5; }
+
+/* the messages */
+.flow { flex: 1; display: flex; flex-direction: column; }
+.flow-head { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; padding: 16px 28px; }
+.flow-head .btn { min-height: 36px; padding: 5px 12px; font-size: .9375rem; }
+.grid { display: grid; grid-template-columns: minmax(210px, 38%) minmax(0, 1fr); }
+.lanes { display: grid; grid-template-columns: repeat(5, 1fr); font-size: .8125rem; font-weight: 600; line-height: 1.2; text-align: center; padding: 0 0 8px; }
+.lanes span { padding: 0 3px; } .lanes .down { color: var(--bad); }
+.names { padding: 0 28px; border-bottom: 1px solid var(--rule); }
+.log { position: relative; overflow-y: auto; overscroll-behavior: contain; height: clamp(300px, calc(100vh - 490px), 560px); padding: 0 28px 20px; margin: 0; list-style: none; }
+.row { min-height: 58px; }
+.row .say { padding: 9px 14px 9px 0; font-size: .875rem; line-height: 1.35; color: var(--ink-2); border-bottom: 1px solid #e8ebf0; }
+.row .say b { display: block; color: var(--ink); font-size: .9375rem; }
+.row .draw { position: relative; background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--rule) calc(10% - 1px) 10%, transparent 10% 20%); }
+.arrow { position: absolute; top: 50%; height: 0; border-top: 2.5px solid var(--note); transform-origin: left; }
+.arrow::after { content: ""; position: absolute; right: -1px; top: -7.2px; border: 6px solid transparent; border-left: 10px solid var(--note); border-right: 0; }
+.arrow.left { transform-origin: right; } .arrow.left::after { right: auto; left: -1px; border-left: 0; border-right: 10px solid var(--note); }
+.arrow.http { border-top-style: dashed; }
+.dot { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6px 0 0 -7px; border-radius: 50%; background: var(--note); }
+.row.money-row .dot { background: var(--money); outline: 2px solid var(--money-ink); }
+.row.skip .arrow, .row.skip .arrow::after { border-top-color: #a3b1c6; } .row.skip .arrow::after { border-top-color: transparent; border-left-color: #a3b1c6; border-right-color: #a3b1c6; } .row.skip .dot { background: #a3b1c6; }
+.row.bad .say b { color: var(--bad); } .row.bad .arrow { border-top-color: var(--bad); } .row.bad .arrow::after { border-left-color: var(--bad); border-right-color: var(--bad); } .row.bad .dot { background: var(--bad); }
+.row.good .say b { color: var(--ok); } .row.good .dot { background: var(--ok); }
+.row.start .say { font-weight: 600; color: var(--ink); padding-top: 18px; border-bottom: 2px solid var(--ink); grid-column: 1 / -1; padding-right: 0; }
+.idle { padding: 28px; color: var(--ink-2); max-width: 56ch; }
+.review { margin: 0 28px 16px; padding: 14px 16px; border: 2px solid var(--blue); background: #fff; }
+.review .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.key { margin-top: auto; padding: 12px 28px; border-top: 1px solid var(--rule); font-size: .875rem; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 4px 22px; }
+.key i { display: inline-block; width: 26px; border-top: 2.5px solid var(--note); vertical-align: middle; margin-right: 8px; } .key i.d { border-top-style: dashed; }
+.key i.m { width: 12px; height: 12px; border: 2px solid var(--money-ink); border-radius: 50%; background: var(--money); }
+
+/* below */
+details.plan { background: var(--sheet); border: 1px solid var(--rule); border-radius: 16px; margin-top: 12px; }
+details.plan summary { padding: 16px 28px; cursor: pointer; font-weight: 600; }
+.scroll { overflow-x: auto; padding: 0 28px 24px; }
+table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
+th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--rule); white-space: nowrap; } th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+section.text { padding: clamp(48px, 8vw, 88px) 0 0; }
+.answers { margin-top: 28px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px clamp(28px, 5vw, 72px); }
+.answers p { margin-top: 6px; color: var(--ink-2); max-width: 60ch; }
+.real { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px clamp(28px, 5vw, 72px); }
+.real p + p { margin-top: 12px; } .real p { max-width: 60ch; }
+footer { margin-top: clamp(56px, 8vw, 96px); background: var(--note); color: var(--on-note); padding: 28px 0; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; justify-content: space-between; }
+
+@media (max-width: 940px) {
+  .demo { grid-template-columns: minmax(0, 1fr); } .customer { border-right: 0; border-bottom: 1px solid var(--rule); }
+  .answers, .real { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 620px) {
+  .customer, .money, .break { padding-left: 18px; padding-right: 18px; }
+  .flow-head, .names, .log, .key { padding-left: 14px; padding-right: 14px; } .review { margin-left: 14px; margin-right: 14px; }
+  .grid { grid-template-columns: minmax(0, 1fr); } .names .grid > span { display: none; }
+  .row .say { border-bottom: 0; padding: 10px 0 0; } .row .draw { height: 34px; } .lanes { font-size: .75rem; }
+  .break.busy .choices label:not(:has(:checked)) { display: none; } .break.busy legend { font-size: 0; } .break.busy .choices { margin-top: 0; }
+  .log { height: 46vh; } .trays { gap: 6px; } .tray { padding: 10px 8px 8px; } .tray span { font-size: .8125rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .row.new .arrow { animation: grow .3s ease-out; } @keyframes grow { from { transform: scaleX(0); } }
+}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <div class="bar"><a href="./"><strong>Remainder</strong></a>
+    <nav aria-label="Links"><a href="https://github.com/PerumallaSG2/event-driven-payment-platform">Source code</a><a href="#problems">How it works</a><a href="./">Payoff simulator</a></nav></div>
+  <h1>Repay a loan. Break a server. The money moves once.</h1>
+  <p class="lead">Take out a loan, make a payment, and watch every message between the five services that handle it. This page is a simulation that runs in your browser. The real services are written in Java and are on GitHub.</p>
+</div></header>
+
+<main class="wrap">
+  <div class="demo" id="demo">
+    <div class="customer" id="customer">
+      <form id="apply" novalidate>
+        <h2>Your loan</h2>
+        <p class="who">What the customer sees</p>
+        <div class="field"><label for="amount">Amount</label><input id="amount" type="text" inputmode="decimal" value="1,200.00" autocomplete="off"></div>
+        <div class="pair">
+          <div class="field"><label for="rate">Yearly rate (%)</label><input id="rate" type="text" inputmode="decimal" value="9" autocomplete="off"></div>
+          <div class="field"><label for="months">Months</label><select id="months"><option>6</option><option selected>12</option><option>24</option><option>36</option><option>60</option></select></div>
+        </div>
+        <p class="error" id="apply-error" role="alert" hidden></p>
+        <button class="btn main wide">Take the loan</button>
+        <p class="hint">No real money and no real data. Nothing you type leaves this page.</p>
+      </form>
+
+      <div id="account" hidden>
+        <h2>Your loan</h2>
+        <p class="who" id="today"></p>
+        <p class="owed" id="owed"></p>
+        <p class="hint" id="owed-hint">owed today</p>
+        <dl class="facts" id="facts"></dl>
+        <p class="late" id="late" hidden></p>
+        <p class="closed" id="closed" hidden>Loan paid off. Nothing is owed any more.</p>
+        <div id="actions">
+          <form class="paybox" id="pay" novalidate>
+            <label for="payment">Make a payment</label>
+            <div class="payrow"><input id="payment" type="text" inputmode="decimal" autocomplete="off"><button class="btn main" id="pay-btn">Pay</button></div>
+            <p class="error" id="pay-error" role="alert" hidden></p>
+          </form>
+          <button class="btn wide" id="quote-btn" type="button">Get a payoff quote</button>
+          <div class="quote" id="quote" hidden><p id="quote-text"></p><button class="btn main wide" id="quote-pay" type="button"></button></div>
+          <div class="time"><h3>Move time forward</h3>
+            <div class="btns"><button class="btn" id="to-due" type="button">To the next due date</button><button class="btn" id="skip" type="button">15 days</button></div>
+            <p class="hint">Interest grows every day. A late fee comes after 10 days of grace.</p></div>
+        </div>
+        <ul class="history" id="history" aria-label="Payments"></ul>
+        <button class="btn wide" id="reset" type="button">Start over with a new loan</button>
+      </div>
+    </div>
+
+    <div class="behind">
+      <div class="money">
+        <div class="money-head"><h2>Where the money is</h2><p class="total" id="total" aria-live="polite"></p></div>
+        <div class="trays" id="trays">
+          <div class="tray" data-t="borrower"><span>Your account</span><b></b></div>
+          <div class="tray" data-t="held"><span>Held</span><b></b></div>
+          <div class="tray" data-t="lender"><span>Lender</span><b></b></div>
+        </div>
+      </div>
+      <div class="break" id="break"><fieldset id="faults"><legend>What should go wrong with the next payment?</legend>
+        <div class="choices">
+          <label><input type="radio" name="fault" value="none" checked><span>Nothing</span></label>
+          <label><input type="radio" name="fault" value="crash"><span>The ledger crashes halfway</span></label>
+          <label><input type="radio" name="fault" value="twice"><span>Every message arrives twice</span></label>
+          <label><input type="radio" name="fault" value="lost"><span>An answer gets lost</span></label>
+          <label><input type="radio" name="fault" value="fraud"><span>The fraud check is down</span></label>
+          <label><input type="radio" name="fault" value="review"><span>The payment looks suspicious</span></label>
+        </div></fieldset></div>
+      <div class="flow">
+        <div class="flow-head"><h3>Messages between the services</h3>
+          <div><button class="btn" id="slow" type="button" aria-pressed="false">Slow down</button> <button class="btn" id="finish" type="button" disabled>Skip to the end</button></div></div>
+        <div class="names"><div class="grid"><span></span><div class="lanes" id="lanes"><span>Loan</span><span>Payment API</span><span>Payment processor</span><span>Ledger</span><span>Fraud check</span></div></div></div>
+        <div class="review" id="review" hidden><strong>A person has to decide.</strong> The fraud check marked this payment for review. The money stays held until then.
+          <div class="btns"><button class="btn main" id="approve" type="button">Approve the payment</button><button class="btn" id="reject" type="button">Reject it</button></div></div>
+        <p class="idle" id="idle">Take the loan on the left, then make a payment. Each step shows up here as it happens.</p>
+        <ol class="log" id="log" role="log" aria-label="Messages between the services" tabindex="0" hidden></ol>
+        <div class="key"><span><i></i>Kafka message</span><span><i class="d"></i>HTTP request</span><span><i class="m"></i> Money moves in the ledger</span></div>
+      </div>
+    </div>
+  </div>
+  <details class="plan" id="plan" hidden><summary>Repayment schedule</summary><div class="scroll"><table><thead><tr><th scope="col">No.</th><th scope="col">Due</th><th scope="col">Days</th><th scope="col">Payment</th><th scope="col">Interest</th><th scope="col">Principal</th><th scope="col">Left to pay</th></tr></thead><tbody id="rows"></tbody></table></div></details>
+
+  <section class="text" id="problems">
+    <h2>Four things that go wrong with payments, and what stops them</h2>
+    <div class="answers">
+      <div><h3>A server dies in the middle</h3><p>Every service saves its work and the message about it in one database transaction. After a restart the message is still there and goes out. This is the transactional outbox.</p></div>
+      <div><h3>The same message arrives twice</h3><p>Kafka promises to deliver a message at least once, so a second copy is normal. Each service records the ids it has handled and skips the copy.</p></div>
+      <div><h3>No answer comes back</h3><p>A payment may or may not exist after a timeout. The loan service sends the same request again with the same key, and the payment API returns the payment it already has.</p></div>
+      <div><h3>The fraud check can't be reached</h3><p>The payment is refused and the held money goes back. The system would rather lose a sale than let an unchecked payment through.</p></div>
+    </div>
+  </section>
+
+  <section class="text">
+    <h2>What is real and what is simulated</h2>
+    <div class="real">
+      <div><p><strong>Simulated here:</strong> the services, Kafka and the databases. The steps, message names and outcomes follow the real code, but nothing is sent anywhere. Waiting times are shortened.</p>
+        <p><strong>Same as the real service:</strong> the loan math. It gave the same cents as the Java code for 5,000 random loans and 22,574 payments.</p></div>
+      <div><p><strong>In the repository:</strong> four Spring Boot services on Kafka and PostgreSQL, with more than 240 automated tests. 15 of them run the payment services as real processes under trouble such as killed servers and a paused Kafka, and then check that every cent is accounted for.</p>
+        <p><a href="https://github.com/PerumallaSG2/event-driven-payment-platform#readme">Read how it works and run it yourself</a></p></div>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap"><span>Built by Gopi Perumalla</span><span><a href="https://github.com/PerumallaSG2/event-driven-payment-platform">Source code on GitHub</a></span></div></footer>
+
+<script id="rules">
+/* The loan rules, the same as services/loan-service/.../loan/domain. Amounts are whole cents (BigInt), dates are day
+   numbers since 1970, rates are percent x 10,000. */
+const Rules = (() => {
+  const DAY = 86400000;
+  const day = (y, m, d) => Date.UTC(y, m - 1, d) / DAY;
+  const parts = n => { const d = new Date(n * DAY); return [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()]; };
+  const iso = n => new Date(n * DAY).toISOString().slice(0, 10);
+  const min = (a, b) => (a < b ? a : b);
+
+  function plusMonths(n, months) {
+    const [y, m, d] = parts(n);
+    const total = y * 12 + (m - 1) + months, year = Math.floor(total / 12), month = total % 12 + 1;
+    const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return day(year, month, Math.min(d, last));
+  }
+
+  /* Rounds half to even, for amounts that are never negative. */
+  function divide(a, b) {
+    const q = a / b, twice = (a % b) * 2n;
+    return twice > b || (twice === b && q % 2n === 1n) ? q + 1n : q;
+  }
+
+  /* Simple daily interest, actual/365, rounded once. */
+  const interest = (principal, rate, from, to) =>
+    divide(principal * rate * BigInt(Math.max(0, to - from)), 365n * 100n * 10000n);
+
+  function rows(t, amount) {
+    const out = [];
+    let balance = t.principal, unpaid = 0n, from = t.start;
+    for (let number = 1; number <= t.months; number++) {
+      const due = plusMonths(t.firstDue, number - 1);
+      const interestDue = unpaid + interest(balance, t.rate, from, due);
+      const paid = min(amount, interestDue + balance), toInterest = min(paid, interestDue), toPrincipal = paid - toInterest;
+      unpaid = interestDue - toInterest;
+      balance -= toPrincipal;
+      out.push({ number, due, days: due - from, amount: paid, interest: toInterest, principal: toPrincipal, unpaid, balance });
+      if (balance === 0n) return out;
+      from = due;
+    }
+    return null;
+  }
+
+  /* The smallest whole-cent instalment that pays the loan off in time. */
+  function schedule(t) {
+    let enough = t.principal + interest(t.principal, t.rate, t.start, t.firstDue), tooLittle = 0n;
+    while (enough - tooLittle > 1n) {
+      const middle = (enough + tooLittle) / 2n;
+      if (rows(t, middle)) enough = middle; else tooLittle = middle;
+    }
+    return rows(t, enough);
+  }
+
+  const open = t => ({ terms: t, schedule: schedule(t), principal: t.principal, interest: 0n, fees: 0n, received: 0n,
+    through: t.start, charged: [] });
+
+  function newFees(a, date) {
+    const out = [];
+    if (a.principal === 0n) return out;
+    let due = 0n;
+    for (const i of a.schedule) {
+      if (i.due + a.terms.graceDays + 1 > date) break;
+      due += i.amount;
+      const overdue = min(due - a.received, i.amount);
+      if (overdue <= 0n || a.charged.includes(i.number)) continue;
+      const amount = divide(overdue * a.terms.lateFeePercent, 10000n);
+      if (amount > 0n) out.push({ instalment: i.number, amount });
+    }
+    return out;
+  }
+
+  function owed(a, interestThrough, feesThrough = interestThrough) {
+    const fresh = newFees(a, feesThrough);
+    const o = { principal: a.principal, interest: a.interest + interest(a.principal, a.terms.rate, a.through, interestThrough),
+      fees: a.fees + fresh.reduce((s, f) => s + f.amount, 0n), fresh };
+    o.payoff = o.principal + o.interest + o.fees;
+    return o;
+  }
+
+  /* Late fees first, then interest, then principal. */
+  function pay(a, amount, interestThrough, feesThrough = interestThrough) {
+    const o = owed(a, interestThrough, feesThrough);
+    if (amount <= 0n || amount > o.payoff) throw new RangeError('amount');
+    const fees = min(amount, o.fees), toInterest = min(amount - fees, o.interest), principal = amount - fees - toInterest;
+    return { split: { fees, interest: toInterest, principal },
+      after: { ...a, principal: a.principal - principal, interest: o.interest - toInterest, fees: o.fees - fees,
+        received: a.received + amount, through: Math.max(a.through, interestThrough),
+        charged: [...a.charged, ...o.fresh.map(f => f.instalment)] } };
+  }
+
+  function nextDue(a) {
+    if (a.principal === 0n) return null;
+    let due = 0n;
+    for (const i of a.schedule) {
+      due += i.amount;
+      if (due > a.received) return { number: i.number, due: i.due, amount: min(due - a.received, i.amount) };
+    }
+    return null;
+  }
+
+  function pastDue(a, date) {
+    let due = 0n, since = null;
+    for (const i of a.schedule) {
+      if (i.due >= date) break;
+      due += i.amount;
+      if (since === null && due > a.received) since = i.due;
+    }
+    return a.principal === 0n || since === null ? null : { amount: min(due - a.received, owed(a, date).payoff), since };
+  }
+
+  return { day, parts, iso, plusMonths, open, owed, pay, nextDue, pastDue };
+})();
+</script>
+<script id="app">
+(() => {
+  const $ = id => document.getElementById(id);
+  const LANES = { loan: 0, api: 1, processor: 2, ledger: 3, fraud: 4 };
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const money = c => '$' + (c / 100n).toString().replace(/\B(?=(\d{3})+$)/g, ',') + '.' + (c % 100n).toString().padStart(2, '0');
+  const plain = c => money(c).slice(1);
+  const date = n => new Date(n * 86400000).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+  /* "1,200.50" to cents; null if it isn't an amount with at most two decimals */
+  const cents = s => { const m = s.trim().replace(/^\$/, '').replace(/,/g, '').match(/^(\d{1,12})(?:\.(\d{1,2}))?$/); return m ? BigInt(m[1]) * 100n + BigInt((m[2] || '').padEnd(2, '0')) : null; };
+  const now = new Date(), realToday = Rules.day(now.getFullYear(), now.getMonth() + 1, now.getDate());
+
+  let S, run = 0, busy = false, slow = false, rush = false, wake = null, decide = null;
+  const fresh = () => ({ today: realToday, loan: null, tray: { borrower: 0n, held: 0n, lender: 0n }, start: 0n, payments: [], quote: null, version: 0, skipped: 0, down: null });
+
+  /* --- pace: a stopped run throws, so an old payment can't go on after "Start over" --- */
+  class Stopped extends Error {}
+  async function pause(ms, mine) {
+    if (!rush) await new Promise(done => { const t = setTimeout(done, slow ? ms * 2.6 : ms); wake = () => { clearTimeout(t); done(); }; });
+    if (mine !== run) throw new Stopped();
+  }
+
+  /* --- one line in the message list --- */
+  function row(from, to, title, text, kind = '') {
+    const li = document.createElement('li'), a = LANES[from], b = LANES[to];
+    li.className = 'row grid new ' + kind;
+    const say = document.createElement('div'); say.className = 'say';
+    const b1 = document.createElement('b'); b1.textContent = title; say.append(b1, text);
+    const draw = document.createElement('div'), mark = document.createElement('div'); draw.className = 'draw'; draw.setAttribute('aria-hidden', 'true');
+    if (from === to) { mark.className = 'dot'; mark.style.left = a * 20 + 10 + '%'; }
+    else { mark.className = 'arrow' + (b < a ? ' left' : '') + (kind.includes('http') ? ' http' : ''); mark.style.left = Math.min(a, b) * 20 + 10 + '%'; mark.style.width = Math.abs(a - b) * 20 + '%'; }
+    draw.append(mark); li.append(say, draw); add(li);
+  }
+  function heading(text) { const li = document.createElement('li'); li.className = 'row grid start'; const d = document.createElement('div'); d.className = 'say'; d.textContent = text; li.append(d); add(li); }
+  function add(li) { $('log').hidden = false; $('idle').hidden = true; $('log').append(li); $('log').scrollTop = $('log').scrollHeight; }
+
+  /* --- money --- */
+  async function move(from, to, amount) {
+    const trays = $('trays'), box = k => trays.querySelector(`[data-t=${k}]`), origin = trays.getBoundingClientRect();
+    if (!still && !rush && document.visibilityState === 'visible') {
+      const chip = document.createElement('div'); chip.className = 'chip'; chip.textContent = money(amount); trays.append(chip);
+      const at = k => { const r = box(k).getBoundingClientRect(); return r.left - origin.left + Math.max(0, (r.width - chip.offsetWidth) / 2); };
+      const go = chip.animate([{ transform: `translateX(${at(from)}px)` }, { transform: `translateX(${at(to)}px)` }], { duration: slow ? 1100 : 600, easing: 'cubic-bezier(.5,0,.2,1)', fill: 'both' });
+      go.finished.then(() => chip.remove(), () => chip.remove());
+    }
+    S.tray[from] -= amount; S.tray[to] += amount; drawTrays();
+  }
+
+  /* --- a payment, step by step, as the services do it --- */
+  async function pay(amount, quote) {
+    const mine = ++run, fault = document.querySelector('input[name=fault]:checked').value;
+    const p = { amount, date: S.today, quote, status: 'PENDING', reason: '', split: null };
+    const step = async (...a) => { row(...a); await pause(850, mine); };
+    /* A Kafka message. With "twice" the second copy arrives and is skipped. */
+    const send = async (from, to, title, text) => {
+      await step(from, to, title, text);
+      if (fault === 'twice') { S.skipped++; await step(from, to, title + ', second copy', 'Same id as before, so it is skipped.', 'skip'); }
+    };
+    const settle = async (status, reason) => {
+      const text = status === 'COMPLETED' ? 'The processor reports success. The payment API and the loan service both read it.' : 'The processor reports the failure and the reason.';
+      await send('processor', 'loan', status === 'COMPLETED' ? 'PaymentCompleted' : 'PaymentFailed', text);
+      p.status = status; p.reason = reason || '';
+      if (status === 'COMPLETED') {
+        const r = quote ? Rules.pay(S.loan, amount, quote.through, quote.on) : Rules.pay(S.loan, amount, p.date);
+        S.loan = r.after; p.split = r.split; S.version++;
+        await step('loan', 'loan', r.after.principal === 0n ? 'Loan closed' : 'Loan updated', `Fees ${money(r.split.fees)}, interest ${money(r.split.interest)}, principal ${money(r.split.principal)}. Saved in one transaction.`, 'good');
+      } else await step('loan', 'loan', 'Loan unchanged', 'No money moved, so nothing is credited.', 'bad');
+    };
+    const release = async (reason, why) => {
+      await send('processor', 'ledger', 'ReleaseHold', why);
+      await move('held', 'borrower', amount);
+      await step('ledger', 'ledger', 'Money returned', `${money(amount)} goes back to your account.`, 'money-row');
+      await send('ledger', 'processor', 'HoldReleased', 'The ledger confirms it.');
+      await settle('FAILED', reason);
+    };
+
+    S.payments.unshift(p); S.quote = null; busy = true; rush = false; S.skipped = 0; draw();
+    const small = matchMedia('(max-width: 940px)').matches;
+    (small ? $('trays').parentElement : $('demo')).scrollIntoView({ behavior: still ? 'auto' : 'smooth' });
+    heading(`Payment of ${money(amount)} on ${date(p.date)}`);
+    try {
+      await step('loan', 'loan', 'Payment saved', 'Stored as pending, together with the exact request to send.');
+      await step('loan', 'api', 'POST /payments', 'The loan service asks for the payment. Its id is the idempotency key.', 'http');
+      await step('api', 'api', 'Payment and message saved', 'Both in one transaction, so neither can exist without the other.');
+      if (fault === 'lost') {
+        await step('api', 'loan', 'The answer is lost', 'The connection drops. The loan service can\'t know if the payment exists.', 'bad http');
+        await step('loan', 'api', 'POST /payments again', 'Same request, same key.', 'http');
+        await step('api', 'loan', '201, repeated', 'The key is known, so the first payment is returned. No second one is made.', 'http good');
+      } else await step('api', 'loan', '201 Created', 'The payment exists. No money has moved yet.', 'http');
+      p.status = 'SUBMITTED'; draw();
+      await send('api', 'processor', 'payment.initiated', 'The processor starts to steer this payment.');
+      await send('processor', 'ledger', 'HoldFunds', 'Set the money aside first.');
+      if (S.tray.borrower < amount) {
+        await step('ledger', 'ledger', 'Not enough money', 'The account can\'t go below zero.', 'bad');
+        await send('ledger', 'processor', 'HoldRejected', 'Nothing was held.');
+        return await settle('FAILED', 'INSUFFICIENT_FUNDS');
+      }
+      await move('borrower', 'held', amount);
+      await step('ledger', 'ledger', 'Money held', `${money(amount)} leaves your account, but the lender doesn't have it yet.`, 'money-row');
+      if (fault === 'crash') {
+        S.down = 'ledger'; drawLanes();
+        await step('ledger', 'ledger', 'The ledger crashes', 'The hold is saved, but nobody has been told.', 'bad');
+        await pause(1300, mine);
+        S.down = null; drawLanes();
+        await step('ledger', 'ledger', 'The ledger is back', 'It finds the unsent message in its outbox and sends it now.', 'good');
+      }
+      await send('ledger', 'processor', 'FundsHeld', 'The money is safe on hold.');
+      if (fault === 'fraud') {
+        for (let i = 1; i <= 3; i++) await step('processor', 'fraud', `Fraud check, try ${i} of 3`, 'No connection.', 'bad http');
+        return await release('FRAUD_UNAVAILABLE', 'No check, no payment. Give the money back.');
+      }
+      await step('processor', 'fraud', 'Fraud check', 'Does this payment look right?', 'http');
+      if (fault === 'review') {
+        await step('fraud', 'processor', 'REVIEW', 'Unusual enough that a person should look.', 'http');
+        const ok = await ask(mine);
+        await send('api', 'processor', 'payment.reviews', ok ? 'The reviewer approved it.' : 'The reviewer rejected it.');
+        if (!ok) return await release('FRAUD_REJECTED', 'Rejected. Give the money back.');
+      } else await step('fraud', 'processor', 'APPROVE', 'Nothing suspicious.', 'http');
+      await send('processor', 'ledger', 'CaptureHold', 'Finish the payment.');
+      await move('held', 'lender', amount);
+      await step('ledger', 'ledger', 'Money paid', `${money(amount)} arrives at the lender.`, 'money-row');
+      await send('ledger', 'processor', 'HoldCaptured', 'The ledger confirms it.');
+      await settle('COMPLETED');
+    } catch (e) { if (!(e instanceof Stopped)) throw e; } finally {
+      if (mine === run) {
+        if (S.skipped) row('ledger', 'ledger', `${S.skipped} copies skipped`, `The money moved once.`, 'good');
+        busy = false; rush = false; draw();
+      }
+    }
+  }
+  async function ask(mine) {
+    $('review').hidden = false; $('finish').disabled = true; $('approve').focus({ preventScroll: true });
+    const ok = await new Promise(done => { decide = done; });
+    $('review').hidden = true;
+    if (mine !== run) throw new Stopped();
+    $('finish').disabled = false; return ok;
+  }
+
+  /* --- drawing --- */
+  function drawTrays() {
+    for (const el of $('trays').querySelectorAll('.tray')) { const v = S.tray[el.dataset.t]; el.querySelector('b').textContent = money(v); el.classList.toggle('empty', v === 0n); }
+    const sum = S.tray.borrower + S.tray.held + S.tray.lender;
+    $('total').textContent = ''; if (!S.loan) return;
+    const b = document.createElement('b'); b.textContent = sum === S.start ? 'same as at the start' : 'WRONG';
+    $('total').append(`Together ${money(sum)}, `, b);
+  }
+  function drawLanes() { [...$('lanes').children].forEach((el, i) => { const off = S.down !== null && LANES[S.down] === i; el.classList.toggle('down', off); el.textContent = ['Loan', 'Payment API', 'Payment processor', 'Ledger', 'Fraud check'][i] + (off ? ' (down)' : ''); }); }
+  function facts(list) { $('facts').replaceChildren(...list.map(([k, v]) => { const d = document.createElement('div'), t = document.createElement('dt'), x = document.createElement('dd'); t.textContent = k; x.textContent = v; d.append(t, x); return d; })); }
+
+  function draw() {
+    const l = S.loan; $('apply').hidden = !!l; $('account').hidden = !l; $('plan').hidden = !l; drawTrays(); drawLanes();
+    $('faults').disabled = busy; $('break').classList.toggle('busy', busy); $('finish').disabled = !busy;
+    if (!l) return;
+    const o = Rules.owed(l, S.today), next = Rules.nextDue(l), past = Rules.pastDue(l, S.today), done = l.principal === 0n;
+    $('today').textContent = `Today is ${date(S.today)}`; $('owed').textContent = money(o.payoff);
+    facts([['Principal', money(o.principal)], ['Interest so far', money(o.interest)], ['Late fees', money(o.fees)],
+      ...(next && !done ? [['Next payment', `${money(next.amount)} on ${date(next.due)}`]] : []), ['Paid so far', money(l.received)]]);
+    $('late').hidden = !past; if (past) $('late').textContent = `${money(past.amount)} is overdue since ${date(past.since)}.`;
+    $('closed').hidden = !done; $('actions').hidden = done;
+    for (const id of ['pay-btn', 'quote-btn', 'quote-pay', 'skip', 'payment']) $(id).disabled = busy;
+    $('to-due').disabled = busy || !next || next.due <= S.today;
+    $('pay-btn').textContent = busy ? 'Paying…' : 'Pay';
+    if (document.activeElement !== $('payment')) $('payment').value = plain(next ? (next.amount < o.payoff ? next.amount : o.payoff) : o.payoff);
+    $('quote').hidden = !S.quote;
+    if (S.quote) { $('quote-text').textContent = `${money(S.quote.amount)} closes the loan. Good through ${date(S.quote.through)}, with interest up to that day.`; $('quote-pay').textContent = `Pay ${money(S.quote.amount)} and close the loan`; }
+    $('history').replaceChildren(...S.payments.map(p => {
+      const li = document.createElement('li'), a = document.createElement('div'), s = document.createElement('span'), t = document.createElement('div');
+      a.className = 'line'; s.className = 'state ' + p.status;
+      s.textContent = { PENDING: 'Pending', SUBMITTED: 'In progress', COMPLETED: 'Completed', FAILED: 'Failed' }[p.status];
+      a.append(`${money(p.amount)} on ${date(p.date)}`, s); t.className = 'split';
+      t.textContent = p.split ? `Fees ${money(p.split.fees)}, interest ${money(p.split.interest)}, principal ${money(p.split.principal)}`
+        : { FRAUD_UNAVAILABLE: 'The fraud check was down. You were not charged.', FRAUD_REJECTED: 'Rejected in review. You were not charged.', INSUFFICIENT_FUNDS: 'Not enough money in your account.' }[p.reason] || 'Not on your loan yet.';
+      li.append(a, t); return li;
+    }));
+  }
+  function drawPlan() {
+    $('rows').replaceChildren(...S.loan.schedule.map(i => { const tr = document.createElement('tr');
+      for (const v of [i.number, date(i.due), i.days, money(i.amount), money(i.interest), money(i.principal), money(i.balance)]) { const td = document.createElement('td'); td.textContent = v; tr.append(td); } return tr; }));
+  }
+  const problem = (id, text) => { $(id).hidden = !text; $(id).textContent = text || ''; };
+
+  /* --- what the visitor can do --- */
+  $('apply').addEventListener('submit', e => {
+    e.preventDefault();
+    const principal = cents($('amount').value), r = $('rate').value.trim().match(/^(\d{1,2})(?:\.(\d{1,4}))?$/);
+    if (principal === null || principal < 10000n || principal > 100000000n) return problem('apply-error', 'Enter an amount from 100.00 to 1,000,000.00.');
+    if (!r) return problem('apply-error', 'Enter a yearly rate from 0 to 99, such as 9 or 7.25.');
+    problem('apply-error');
+    S.loan = Rules.open({ principal, rate: BigInt(r[1]) * 10000n + BigInt((r[2] || '').padEnd(4, '0')), months: +$('months').value,
+      start: S.today, firstDue: Rules.plusMonths(S.today, 1), lateFeePercent: 500n, graceDays: 10 });
+    /* Enough for every instalment and a few late fees */
+    const all = S.loan.schedule.reduce((s, i) => s + i.amount, 0n);
+    S.start = S.tray.borrower = (all * 12n / 10n / 10000n + 1n) * 10000n;
+    drawPlan(); draw(); $('idle').textContent = 'Now make a payment. Try it once with nothing going wrong, then crash the ledger.'; $('pay-btn').focus({ preventScroll: true });
+  });
+  $('pay').addEventListener('submit', e => {
+    e.preventDefault(); if (busy) return;
+    const amount = cents($('payment').value), payoff = Rules.owed(S.loan, S.today).payoff;
+    if (amount === null || amount === 0n) return problem('pay-error', 'Enter an amount, such as 105.00.');
+    if (amount > payoff) return problem('pay-error', `Only ${money(payoff)} is owed today, so the loan service refuses more.`);
+    problem('pay-error'); $('pay-btn').focus({ preventScroll: true }); pay(amount, null);
+  });
+  $('quote-btn').addEventListener('click', () => { const through = S.today + 10, o = Rules.owed(S.loan, through, S.today); S.quote = { amount: o.payoff, through, on: S.today }; draw(); });
+  $('quote-pay').addEventListener('click', () => { if (!busy) pay(S.quote.amount, S.quote); });
+  const travel = to => { S.today = to; if (S.quote && to > S.quote.through) S.quote = null; problem('pay-error'); $('payment').blur(); draw(); };
+  $('to-due').addEventListener('click', () => travel(Rules.nextDue(S.loan).due));
+  $('skip').addEventListener('click', () => travel(S.today + 15));
+  $('slow').addEventListener('click', () => { slow = !slow; $('slow').setAttribute('aria-pressed', slow); $('slow').textContent = slow ? 'Normal speed' : 'Slow down'; });
+  $('finish').addEventListener('click', () => { rush = true; if (wake) wake(); });
+  $('approve').addEventListener('click', () => decide(true)); $('reject').addEventListener('click', () => decide(false));
+  $('reset').addEventListener('click', () => {
+    run++; if (wake) wake(); if (decide) decide(false); busy = false; rush = false; $('review').hidden = true;
+    S = fresh(); $('log').replaceChildren(); $('log').hidden = true; $('idle').hidden = false; $('idle').textContent = 'Take the loan on the left, then make a payment. Each step shows up here as it happens.';
+    problem('pay-error'); draw(); $('amount').focus();
+  });
+
+  S = fresh(); draw();
+})();
+</script>
+</body>
+</html>

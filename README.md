@@ -2,6 +2,10 @@
 
 # Event-Driven Payment Platform
 
+**[Try the loan demo](https://perumallasg2.github.io/event-driven-payment-platform/)**, or
+**[crash a service during a payment](https://perumallasg2.github.io/event-driven-payment-platform/inside.html)** and watch
+where the money is. Both run in the browser and simulate the services, with the same loan math ([web](web)).
+
 Three Spring Boot services take card payments to merchants and move the money between ledger accounts
 **effectively once**, even though Kafka only promises at-least-once delivery. They do it with a double-entry
 ledger, a transactional outbox/inbox, an orchestrated saga with compensation, and a fail-closed check against a
@@ -263,4 +267,5 @@ services/ledger-service      accounts, postings, holds, reconciliation
 services/loan-service        loans: schedule, interest, late fees, repayments, payoff quotes
 services/e2e-tests           fault-injection tests (real processes, real infra)
 infra/docker-compose.yml     Postgres 16, Kafka 3.9 (KRaft), kafka-ui
+web                          the browser demo (React, TypeScript)
 ```
